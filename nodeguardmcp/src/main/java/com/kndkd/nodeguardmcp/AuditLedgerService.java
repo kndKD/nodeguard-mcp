@@ -5,36 +5,44 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 
 @Service
 public class AuditLedgerService {
 
-    private final List<AuditEntry> ledger = new ArrayList<>();
+    private final AuditLedgerRepository repository;
+
+    public AuditLedgerService(AuditLedgerRepository repository) {
+        this.repository = repository;
+    }
 
     public synchronized AuditEntry recordEvent(String deviceId, String metricType, String value) {
-        long index = ledger.size();
-        String previousHash = ledger.isEmpty() ? "GENESIS" : ledger.get(ledger.size() - 1).currentHash();
-        TelemetryEvent event = new TelemetryEvent(deviceId, metricType, value, Instant.now());
+        var lastOpt = repository.findTopByOrderByIdDesc();
+        long index = lastOpt.map(e -> e.toRecord().index() + 1).orElse(0L);
+        String previousHash = lastOpt.map(e -> e.toRecord().currentHash()).orElse("GENESIS");
+        Instant timestamp = Instant.now();
 
-        String payload = index + "|" + previousHash + "|" + deviceId + "|" + metricType + "|" + value + "|" + event.timestamp();
+        String payload = index + "|" + previousHash + "|" + deviceId + "|" + metricType + "|" + value + "|" + timestamp;
         String currentHash = sha256(payload);
 
-        AuditEntry entry = new AuditEntry(index, previousHash, event, currentHash);
-        ledger.add(entry);
-        return entry;
+        AuditEntryEntity saved = repository.save(
+            new AuditEntryEntity(index, previousHash, deviceId, metricType, value, timestamp, currentHash)
+        );
+        return saved.toRecord();
     }
 
     public List<AuditEntry> getAllEntries() {
-        return List.copyOf(ledger);
+        return repository.findAllByOrderByIdAsc().stream()
+                .map(AuditEntryEntity::toRecord)
+                .toList();
     }
 
     public boolean verifyChain() {
-        for (int i = 0; i < ledger.size(); i++) {
-            AuditEntry current = ledger.get(i);
-            String expectedPrevHash = (i == 0) ? "GENESIS" : ledger.get(i - 1).currentHash();
+        List<AuditEntry> entries = getAllEntries();
+        for (int i = 0; i < entries.size(); i++) {
+            AuditEntry current = entries.get(i);
+            String expectedPrevHash = (i == 0) ? "GENESIS" : entries.get(i - 1).currentHash();
 
             if (!current.previousHash().equals(expectedPrevHash)) {
                 return false;
