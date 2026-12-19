@@ -1,5 +1,7 @@
 package com.kndkd.nodeguardmcp;
 
+import java.time.temporal.ChronoUnit;
+
 import org.springframework.stereotype.Service;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -21,7 +23,7 @@ public class AuditLedgerService {
         var lastOpt = repository.findTopByOrderByIdDesc();
         long index = lastOpt.map(e -> e.toRecord().index() + 1).orElse(0L);
         String previousHash = lastOpt.map(e -> e.toRecord().currentHash()).orElse("GENESIS");
-        Instant timestamp = Instant.now();
+        Instant timestamp = Instant.now().truncatedTo(ChronoUnit.MILLIS);
 
         String payload = index + "|" + previousHash + "|" + deviceId + "|" + metricType + "|" + value + "|" + timestamp;
         String currentHash = sha256(payload);
